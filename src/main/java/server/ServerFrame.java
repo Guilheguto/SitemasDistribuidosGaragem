@@ -3,9 +3,11 @@ package server;
 import server.database.DatabaseInitializer;
 import server.network.ClientHandler;
 import server.service.RequestRouter;
+import server.service.SessionManager;
 import server.util.ServerLog;
 
 import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -13,8 +15,14 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.sql.SQLException;
+import java.util.List;
 
-/** Tela do servidor: campo para a porta, botão iniciar/parar e log de mensagens enviadas/recebidas. */
+/**
+ * Tela do servidor:
+ *  - campo para a porta e botão iniciar/parar;
+ *  - aba "Logs": requisições e respostas em tempo real;
+ *  - aba "Usuários logados": painel atualizado em tempo real (uma linha por token válido).
+ */
 public class ServerFrame extends JFrame {
 
     private static final int PORTA_MINIMA = 20000;
@@ -25,11 +33,18 @@ public class ServerFrame extends JFrame {
     private final JLabel lblStatus = new JLabel("Servidor parado");
     private final JTextArea txtLog = new JTextArea();
 
+    private final DefaultTableModel modeloSessoes = new DefaultTableModel(
+            new String[]{"Usuário", "Perfil", "Token", "Login em"}, 0) {
+        @Override public boolean isCellEditable(int r, int c) { return false; }
+    };
+    private final JLabel lblLogados = new JLabel("Usuários logados: 0  |  Tokens ativos: 0");
+
     private volatile ServerSocket serverSocket;
+    private volatile SessionManager sessoes;
 
     public ServerFrame(String portaInicial) {
         super("Sistema Distribuído - Servidor");
-        setSize(780, 520);
+        setSize(920, 600);
         setLocationRelativeTo(null);
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
 
@@ -41,19 +56,13 @@ public class ServerFrame extends JFrame {
         topo.add(btnIniciar);
         topo.add(lblStatus);
 
-        txtLog.setEditable(false);
-        txtLog.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        txtLog.setLineWrap(true);
-
-        JButton btnLimpar = new JButton("Limpar log");
-        btnLimpar.addActionListener(e -> txtLog.setText(""));
-        JPanel sul = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        sul.add(btnLimpar);
+        JTabbedPane abas = new JTabbedPane();
+        abas.addTab("Logs (requisições e respostas)", criarAbaLogs());
+        abas.addTab("Usuários logados", criarAbaSessoes());
 
         setLayout(new BorderLayout());
         add(topo, BorderLayout.NORTH);
-        add(new JScrollPane(txtLog), BorderLayout.CENTER);
-        add(sul, BorderLayout.SOUTH);
+        add(abas, BorderLayout.CENTER);
 
         ServerLog.definirOuvinte(msg -> SwingUtilities.invokeLater(() -> {
             txtLog.append(msg + "\n");
@@ -74,6 +83,51 @@ public class ServerFrame extends JFrame {
         });
     }
 
+    private JPanel criarAbaLogs() {
+        txtLog.setEditable(false);
+        txtLog.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        txtLog.setLineWrap(true);
+
+        JButton btnLimpar = new JButton("Limpar log");
+        btnLimpar.addActionListener(e -> txtLog.setText(""));
+        JPanel sul = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        sul.add(btnLimpar);
+
+        JPanel painel = new JPanel(new BorderLayout());
+        painel.add(new JScrollPane(txtLog), BorderLayout.CENTER);
+        painel.add(sul, BorderLayout.SOUTH);
+        return painel;
+    }
+
+    private JPanel criarAbaSessoes() {
+        JTable tabela = new JTable(modeloSessoes);
+        tabela.setRowHeight(24);
+        tabela.getColumnModel().getColumn(2).setPreferredWidth(320);
+
+        lblLogados.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        lblLogados.setFont(lblLogados.getFont().deriveFont(Font.BOLD));
+
+        JPanel painel = new JPanel(new BorderLayout());
+        painel.add(lblLogados, BorderLayout.NORTH);
+        painel.add(new JScrollPane(tabela), BorderLayout.CENTER);
+        return painel;
+    }
+
+    /** Redesenha o painel a partir das sessões (token válido) atuais. Pode ser chamado de qualquer thread. */
+    private void atualizarSessoes() {
+        SessionManager sm = sessoes;
+        final List<SessionManager.Sessao> lista = sm == null ? java.util.Collections.<SessionManager.Sessao>emptyList() : sm.listar();
+        SwingUtilities.invokeLater(() -> {
+            modeloSessoes.setRowCount(0);
+            java.util.Set<String> usuarios = new java.util.HashSet<>();
+            for (SessionManager.Sessao s : lista) {
+                modeloSessoes.addRow(new Object[]{s.username, s.role, s.token, s.loginTime});
+                usuarios.add(s.username);
+            }
+            lblLogados.setText("Usuários logados: " + usuarios.size() + "  |  Tokens ativos: " + lista.size());
+        });
+    }
+
     private void iniciar() {
         int porta;
         try {
@@ -88,7 +142,7 @@ public class ServerFrame extends JFrame {
         }
 
         try {
-            DatabaseInitializer.inicializar(); // cria tabelas que faltarem e a conta admin inicial
+            DatabaseInitializer.inicializar(); // cria o que faltar no banco e a conta admin inicial
         } catch (SQLException e) {
             erro("Não foi possível preparar o banco de dados:\n" + e.getMessage());
             return;
@@ -104,6 +158,10 @@ public class ServerFrame extends JFrame {
         serverSocket = ss;
 
         final RequestRouter router = new RequestRouter();
+        sessoes = router.getSessoes();
+        sessoes.setOuvinte(this::atualizarSessoes); // login, logout e exclusão de conta atualizam o painel na hora
+        atualizarSessoes();
+
         Thread aceitador = new Thread(() -> {
             while (!ss.isClosed()) {
                 try {
@@ -130,6 +188,8 @@ public class ServerFrame extends JFrame {
         try {
             ss.close();
         } catch (IOException ignored) {}
+        sessoes = null;
+        atualizarSessoes();
         ServerLog.log("Servidor encerrado");
         lblStatus.setText("Servidor parado");
         btnIniciar.setText("Iniciar servidor");

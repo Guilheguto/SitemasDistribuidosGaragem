@@ -21,6 +21,8 @@ public class ClientGUI extends JFrame {
     private static final String ADMIN_USUARIOS = "ADMIN_USUARIOS";
     private static final String VAGAS = "VAGAS";
     private static final String VEICULOS = "VEICULOS";
+    private static final String ADMIN_VEICULOS = "ADMIN_VEICULOS";
+    private static final String DISPONIBILIDADE = "DISPONIBILIDADE";
 
     private final NetworkService networkService = new NetworkService("127.0.0.1", 20000);
     private final ClientController controller = new ClientController(networkService);
@@ -30,7 +32,7 @@ public class ClientGUI extends JFrame {
     private final JPanel painelConexao = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 6));
     private final JTextField txtIp = new JTextField("127.0.0.1", 14);
     private final JTextField txtPorta = new JTextField("20000", 6);
-    //private final MessageLogPanel logPanel = new MessageLogPanel();
+    private final MessageLogPanel logPanel = new MessageLogPanel();
 
     private final JTextField txtLoginUser = new JTextField(15);
     private final JPasswordField txtLoginPass = new JPasswordField(15);
@@ -46,6 +48,8 @@ public class ClientGUI extends JFrame {
     private final UserManagementPanel userManagementPanel;
     private final SpotsPanel spotsPanel;
     private final VehiclesPanel vehiclesPanel;
+    private final AdminVehiclesPanel adminVehiclesPanel;
+    private final AvailabilityPanel availabilityPanel;
 
     public ClientGUI() {
         setTitle("Sistema Distribuído - Cliente (Estacionamento)");
@@ -62,7 +66,7 @@ public class ClientGUI extends JFrame {
             }
         });
 
-        //networkService.setLogListener(logPanel::adicionar);
+        networkService.setLogListener(logPanel::adicionar);
 
         painelConexao.setBorder(BorderFactory.createTitledBorder("Servidor de destino"));
         painelConexao.add(new JLabel("IP:"));
@@ -74,12 +78,16 @@ public class ClientGUI extends JFrame {
 
         adminUsersPanel = new AdminUsersPanel(controller, () -> mostrar(ADMIN_MENU), aoExpirarSessao);
         userManagementPanel = new UserManagementPanel(controller, () -> mostrar(ADMIN_MENU), aoExpirarSessao);
-        spotsPanel = new SpotsPanel(controller, this::voltarDasVagas, aoExpirarSessao);
+        spotsPanel = new SpotsPanel(controller, this::voltarAoMenu, aoExpirarSessao);
         vehiclesPanel = new VehiclesPanel(controller, () -> mostrar(DASHBOARD), aoExpirarSessao);
+        adminVehiclesPanel = new AdminVehiclesPanel(controller, () -> mostrar(ADMIN_MENU), aoExpirarSessao);
+        availabilityPanel = new AvailabilityPanel(controller, this::voltarAoMenu, aoExpirarSessao);
 
         adminMenuPanel = new AdminMenuPanel(
                 () -> { userManagementPanel.abrir(); mostrar(ADMIN_USUARIOS); },
+                () -> { adminVehiclesPanel.abrir(); mostrar(ADMIN_VEICULOS); },
                 this::abrirVagas,
+                this::abrirDisponibilidade,
                 this::localizarVeiculo,
                 () -> { adminUsersPanel.iniciarMonitoramento(); mostrar(ADMIN_STATUS); },
                 () -> mostrar(DASHBOARD)
@@ -93,11 +101,13 @@ public class ClientGUI extends JFrame {
         mainPanel.add(userManagementPanel, ADMIN_USUARIOS);
         mainPanel.add(spotsPanel, VAGAS);
         mainPanel.add(vehiclesPanel, VEICULOS);
+        mainPanel.add(adminVehiclesPanel, ADMIN_VEICULOS);
+        mainPanel.add(availabilityPanel, DISPONIBILIDADE);
 
         setLayout(new BorderLayout());
         add(painelConexao, BorderLayout.NORTH);
         add(mainPanel, BorderLayout.CENTER);
-        //add(logPanel, BorderLayout.SOUTH);
+        add(logPanel, BorderLayout.SOUTH);
 
         mostrar(LOGIN);
     }
@@ -106,6 +116,7 @@ public class ClientGUI extends JFrame {
 
     private void mostrar(String card) {
         if (!ADMIN_STATUS.equals(card)) adminUsersPanel.pararMonitoramento();
+        if (!DISPONIBILIDADE.equals(card)) availabilityPanel.parar();
         painelConexao.setVisible(LOGIN.equals(card) || CADASTRO.equals(card)); // IP/porta só antes do login
         cardLayout.show(mainPanel, card);
     }
@@ -115,12 +126,19 @@ public class ClientGUI extends JFrame {
         mostrar(VAGAS);
     }
 
-    private void voltarDasVagas() {
+    private void abrirDisponibilidade() {
+        availabilityPanel.abrir();
+        mostrar(DISPONIBILIDADE);
+    }
+
+    /** Admin volta ao painel admin; user volta ao menu principal. */
+    private void voltarAoMenu() {
         mostrar(controller.getSession().isAdmin() ? ADMIN_MENU : DASHBOARD);
     }
 
     private void voltarParaLogin() {
         adminUsersPanel.pararMonitoramento();
+        availabilityPanel.parar();
         controller.getSession().clear();
         txtLoginUser.setText("");
         txtLoginPass.setText("");
@@ -234,7 +252,8 @@ public class ClientGUI extends JFrame {
             buttonsPanel.add(botao("Painel Admin", () -> mostrar(ADMIN_MENU)));
         } else {
             buttonsPanel.add(botao("Meus Veículos", () -> { vehiclesPanel.abrir(); mostrar(VEICULOS); }));
-            buttonsPanel.add(botao("Vagas (listar / estacionar / liberar)", this::abrirVagas));
+            buttonsPanel.add(botao("Vagas do Estacionamento", this::abrirVagas));
+            buttonsPanel.add(botao("Disponibilidade por Andar", this::abrirDisponibilidade));
             buttonsPanel.add(botao("Localizar Meu Veículo", this::localizarVeiculo));
             buttonsPanel.add(botao("Excluir Conta", this::excluirConta));
         }
@@ -337,19 +356,9 @@ public class ClientGUI extends JFrame {
 
     /** findvehicle: user localiza o próprio veículo; admin, qualquer um. */
     private void localizarVeiculo() {
-        String placa = JOptionPane.showInputDialog(this, "Placa do veículo (7 caracteres):", "Localizar Veículo",
-                JOptionPane.QUESTION_MESSAGE);
-        if (placa == null || placa.trim().isEmpty()) return;
-        final String p = placa.trim();
-
-        Async.executar(this, () -> controller.localizarVeiculo(p), resp -> {
-            if (!ResponseHandler.processarResposta(this, resp, null, this::voltarParaLogin)) return;
-            JsonObject d = resp.getAsJsonObject("data");
-            JOptionPane.showMessageDialog(this,
-                    "Placa: " + p + "\nAndar: " + JsonUtil.inteiro(d, "floor") + "\nVaga: " + JsonUtil.texto(d, "spotName")
-                            + "\nStatus: " + JsonUtil.texto(d, "status"),
-                    "Veículo localizado", JOptionPane.INFORMATION_MESSAGE);
-        });
+        String placa = VehicleActions.pedirPlaca(this, "Localizar Veículo");
+        if (placa == null) return;
+        VehicleActions.localizar(this, controller, placa, this::voltarParaLogin);
     }
 
     private void executarLogout() {

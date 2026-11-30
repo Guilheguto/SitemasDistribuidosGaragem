@@ -5,7 +5,6 @@ import com.google.gson.JsonObject;
 import server.database.SpotDao;
 import server.database.SqlUtil;
 import server.database.VehicleDao;
-import server.model.ParkingSpot;
 import server.model.Vehicle;
 
 import java.sql.SQLException;
@@ -123,20 +122,16 @@ public class VehicleService {
         return Resp.criar(200, "Veículo removido com sucesso", null);
     }
 
-    /** findvehicle (user: só os seus; admin: qualquer um): onde o veículo está estacionado. */
-    public JsonObject localizar(JsonObject data) throws RespostaException, SQLException {
+    /** readvehicles (somente admin): todos os veículos, de todos os usuários. */
+    public JsonObject listarTodos(JsonObject data) throws RespostaException, SQLException {
         AuthContext ctx = auth.autenticar(data);
-        Vehicle v = buscarVisivel(ctx, lerPlaca(data));
+        auth.exigirAdmin(ctx, Resp.MSG_SO_ADMIN_READVEHICLES);
 
-        ParkingSpot vaga = spotDao.buscarPorPlaca(v.getLicensePlate());
-        if (vaga == null) {
-            throw new RespostaException(404, "Veículo não está estacionado em nenhuma vaga.");
+        JsonArray lista = new JsonArray();
+        for (Vehicle v : vehicleDao.listarTodos()) {
+            lista.add(paraJson(v));
         }
-        JsonObject d = new JsonObject();
-        d.addProperty("floor", vaga.getFloor());
-        d.addProperty("spotName", vaga.getSpotName());
-        d.addProperty("status", vaga.getStatus());
-        return Resp.criar(200, "Veículo localizado com sucesso", d);
+        return Resp.criar(200, "Veículos obtidos com sucesso", lista);
     }
 
     // ------------------------ auxiliares ------------------------

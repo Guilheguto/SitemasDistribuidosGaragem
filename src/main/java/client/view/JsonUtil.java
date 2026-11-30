@@ -12,6 +12,16 @@ final class JsonUtil {
         return el.getAsString();
     }
 
+    static Double decimal(JsonObject o, String chave) {
+        JsonElement el = o.get(chave);
+        if (el == null || el.isJsonNull() || !el.isJsonPrimitive()) return null;
+        try {
+            return el.getAsDouble();
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     static Integer inteiro(JsonObject o, String chave) {
         JsonElement el = o.get(chave);
         if (el == null || el.isJsonNull() || !el.isJsonPrimitive()) return null;

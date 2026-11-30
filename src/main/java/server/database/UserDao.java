@@ -5,6 +5,8 @@ import com.google.gson.JsonObject;
 import server.model.User;
 
 import java.sql.*;
+import java.util.ArrayList;
+import java.util.List;
 
 public class UserDao {
 
@@ -43,6 +45,7 @@ public class UserDao {
         return null;
     }
 
+    /** Retorna name, username e role (a senha nunca é carregada). */
     public User buscarPorUsername(String username) throws SQLException {
         String sql = "SELECT name, username, is_admin FROM users WHERE username = ?";
         try (Connection conn = DatabaseConnection.getConnection();
@@ -56,6 +59,21 @@ public class UserDao {
             }
         }
         return null;
+    }
+
+    /** Todos os usuários (name, username, role). A senha nunca é carregada. */
+    public List<User> listarTodos() throws SQLException {
+        List<User> lista = new ArrayList<>();
+        String sql = "SELECT name, username, is_admin FROM users ORDER BY username";
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql);
+             ResultSet rs = stmt.executeQuery()) {
+            while (rs.next()) {
+                String role = rs.getBoolean("is_admin") ? User.ROLE_ADMIN : User.ROLE_USER;
+                lista.add(new User(rs.getString("name"), rs.getString("username"), null, role));
+            }
+        }
+        return lista;
     }
 
     public boolean atualizarSenha(String username, String novaSenha) throws SQLException {
@@ -74,6 +92,10 @@ public class UserDao {
         }
     }
 
+    /**
+     * Exclui o usuário, suas sessões e seus veículos em uma única transação
+     * (exclusão em cascata sem deixar registros parciais).
+     */
     public boolean deletarUsuarioCompleto(String username) throws SQLException {
         try (Connection conn = DatabaseConnection.getConnection()) {
             conn.setAutoCommit(false);
@@ -121,6 +143,7 @@ public class UserDao {
         }
     }
 
+    /** Extra (fora do protocolo): uma linha por usuário com ONLINE/OFFLINE. */
     public JsonArray listarStatusUsuarios() throws SQLException {
         JsonArray lista = new JsonArray();
         String sql = "SELECT u.username, " +

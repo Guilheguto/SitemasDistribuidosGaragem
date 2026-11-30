@@ -5,6 +5,7 @@ import client.network.NetworkService;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+/** Uma função por método do protocolo. Todas devolvem a resposta bruta do servidor. */
 public class ClientController {
 
     private final NetworkService networkService;
@@ -143,6 +144,11 @@ public class ClientController {
         return resp;
     }
 
+    /** readusers (admin): lista todos os usuários (name, username, role). */
+    public JsonObject lerUsuarios() throws Exception {
+        return networkService.enviarRequisicao("readusers", comToken());
+    }
+
     // ------------------------ extras do nosso servidor (fora do protocolo) ------------------------
 
     public JsonObject listarUsuariosLogados() throws Exception {
@@ -216,6 +222,33 @@ public class ClientController {
         JsonObject data = comToken();
         data.addProperty("licensePlate", plate);
         return networkService.enviarRequisicao("deletevehicle", data);
+    }
+
+    /** readvehicles (admin): todos os veículos de todos os usuários. */
+    public JsonObject lerVeiculos() throws Exception {
+        return networkService.enviarRequisicao("readvehicles", comToken());
+    }
+
+    // ------------------------ estacionamento ------------------------
+
+    /** getavailability (user e admin): vagas por andar. */
+    public JsonObject obterDisponibilidade() throws Exception {
+        return networkService.enviarRequisicao("getavailability", comToken());
+    }
+
+    /** entervehicle (user): o servidor escolhe a vaga e gera o ticket. */
+    public JsonObject entrarComVeiculo(String plate) throws Exception {
+        JsonObject data = comToken();
+        data.addProperty("licensePlate", plate);
+        return networkService.enviarRequisicao("entervehicle", data);
+    }
+
+    /** exitvehicle (user: seus veículos; admin: qualquer um): informa o tempo em minutos. */
+    public JsonObject sairComVeiculo(String plate, int durationMinutes) throws Exception {
+        JsonObject data = comToken();
+        data.addProperty("licensePlate", plate);
+        data.addProperty("durationMinutes", durationMinutes);
+        return networkService.enviarRequisicao("exitvehicle", data);
     }
 
     public JsonObject localizarVeiculo(String plate) throws Exception {

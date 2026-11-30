@@ -3,15 +3,11 @@ package server.network;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParseException;
 import server.service.RequestRouter;
 import server.service.Resp;
 import server.util.ServerLog;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.PrintWriter;
+import java.io.*;
 import java.net.Socket;
 
 /** Uma conexão = uma requisição = uma resposta; depois a conexão é encerrada. */
@@ -32,23 +28,18 @@ public class ClientHandler implements Runnable {
         String clientIp = socket.getInetAddress().getHostAddress();
         ServerLog.log("Cliente conectado: /" + clientIp);
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), "UTF-8"));
-             PrintWriter writer = new PrintWriter(new java.io.OutputStreamWriter(socket.getOutputStream(), "UTF-8"), true)) {
+             PrintWriter writer = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), "UTF-8"), true)) {
 
             socket.setSoTimeout(10000);
 
-            String inputLine = reader.readLine();
-            if (inputLine == null || inputLine.trim().isEmpty()) return;
-
+            String inputLine = reader.readLine(); // null/vazia também recebem resposta ("Requisição vazia")
             ServerLog.log("[Servidor] Requisicao recebida: " + inputLine);
 
             JsonObject resp;
             try {
                 resp = router.rotearRequisicao(inputLine, clientIp);
-            } catch (JsonParseException | IllegalStateException | UnsupportedOperationException | ClassCastException e) {
-                ServerLog.log("[Servidor] JSON inválido recebido de " + clientIp);
-                resp = Resp.criar(400, "Requisição inválida", null);
             } catch (Exception e) {
-                ServerLog.log("[Servidor] Erro ao tratar requisição: " + e.getMessage());
+                ServerLog.log("[Servidor] Erro ao tratar requisição: " + e);
                 e.printStackTrace();
                 resp = Resp.criar(500, Resp.MSG_ERRO_INTERNO, null);
             }

@@ -44,17 +44,26 @@ public class VehiclesPanel extends JPanel {
         JButton btnEditar = new JButton("Editar");
         JButton btnExcluir = new JButton("Excluir");
         JButton btnVoltar = new JButton("Voltar");
-        JPanel botoes = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 4));
-        botoes.add(btnAtualizar);
-        botoes.add(btnNovo);
-        botoes.add(btnEditar);
-        botoes.add(btnExcluir);
-        botoes.add(btnVoltar);
+        JButton btnEntrar = new JButton("Entrar no Estacionamento");
+        JButton btnSair = new JButton("Registrar Saída");
+        JButton btnLocalizar = new JButton("Localizar");
+
+        JPanel linha1 = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 2));
+        linha1.add(btnAtualizar);
+        linha1.add(btnNovo);
+        linha1.add(btnEditar);
+        linha1.add(btnExcluir);
+        linha1.add(btnVoltar);
+        JPanel linha2 = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 2));
+        linha2.add(btnEntrar);
+        linha2.add(btnSair);
+        linha2.add(btnLocalizar);
 
         lblInfo.setHorizontalAlignment(SwingConstants.CENTER);
-        JPanel sul = new JPanel(new GridLayout(2, 1, 0, 4));
+        JPanel sul = new JPanel(new GridLayout(3, 1, 0, 2));
         sul.add(lblInfo);
-        sul.add(botoes);
+        sul.add(linha1);
+        sul.add(linha2);
         add(sul, BorderLayout.SOUTH);
 
         btnAtualizar.addActionListener(e -> carregar());
@@ -62,6 +71,18 @@ public class VehiclesPanel extends JPanel {
         btnEditar.addActionListener(e -> editar());
         btnExcluir.addActionListener(e -> excluir());
         btnVoltar.addActionListener(e -> onVoltar.run());
+        btnEntrar.addActionListener(e -> {
+            int l = selecionado();
+            if (l >= 0) VehicleActions.entrar(this, controller, celula(l, 0), onSessaoExpirada, this::carregar);
+        });
+        btnSair.addActionListener(e -> {
+            int l = selecionado();
+            if (l >= 0) VehicleActions.sair(this, controller, celula(l, 0), onSessaoExpirada, this::carregar);
+        });
+        btnLocalizar.addActionListener(e -> {
+            int l = selecionado();
+            if (l >= 0) VehicleActions.localizar(this, controller, celula(l, 0), onSessaoExpirada);
+        });
     }
 
     public void abrir() {

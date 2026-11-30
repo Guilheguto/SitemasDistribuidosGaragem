@@ -13,6 +13,11 @@ final class Async {
     private Async() {}
 
     static void executar(Component parent, Callable<JsonObject> chamada, Consumer<JsonObject> aoResponder) {
+        executar(parent, chamada, aoResponder, null);
+    }
+
+    /** aoFalhar (opcional) roda quando a chamada de rede falha (sem resposta do servidor). */
+    static void executar(Component parent, Callable<JsonObject> chamada, Consumer<JsonObject> aoResponder, Runnable aoFalhar) {
         new SwingWorker<JsonObject, Void>() {
             @Override
             protected JsonObject doInBackground() throws Exception {
@@ -31,6 +36,7 @@ final class Async {
                     Throwable causa = e.getCause() != null ? e.getCause() : e;
                     JOptionPane.showMessageDialog(parent, "Erro de conexão: " + causa.getMessage(),
                             "Erro", JOptionPane.ERROR_MESSAGE);
+                    if (aoFalhar != null) aoFalhar.run();
                     return;
                 }
                 aoResponder.accept(resp);

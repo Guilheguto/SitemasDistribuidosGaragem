@@ -47,6 +47,18 @@ public class VehicleDao {
         return lista;
     }
 
+    /** Todos os veículos, de todos os usuários (uso exclusivo do admin). */
+    public List<Vehicle> listarTodos() throws SQLException {
+        String sql = "SELECT " + COLUNAS + " FROM vehicles ORDER BY license_plate";
+        List<Vehicle> lista = new ArrayList<>();
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql);
+             ResultSet rs = stmt.executeQuery()) {
+            while (rs.next()) lista.add(mapear(rs));
+        }
+        return lista;
+    }
+
     /** Grava o estado final completo (a placa e o proprietário nunca mudam). */
     public boolean atualizar(String placa, String brand, String model, String type) throws SQLException {
         String sql = "UPDATE vehicles SET brand = ?, model = ?, vehicle_type = ? WHERE license_plate = ?";

@@ -134,7 +134,7 @@ public class AdminUsersPanel extends JPanel {
         String mensagem = resp != null && resp.has("message") && resp.get("message").isJsonPrimitive()
                 ? resp.get("message").getAsString() : "Erro desconhecido";
 
-        if (status == 401 && ResponseHandler.SESSAO_EXPIRADA.equals(mensagem)) {
+        if (status == 401 && ResponseHandler.ehSessaoExpirada(mensagem)) {
             pararMonitoramento();
             JOptionPane.showMessageDialog(this, mensagem, "Acesso Não Autorizado (401)", JOptionPane.ERROR_MESSAGE);
             onSessaoExpirada.run();

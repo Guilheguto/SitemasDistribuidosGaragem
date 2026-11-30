@@ -26,19 +26,44 @@ public class RequestRouter {
     private final AuthService auth = new AuthService(sessoes, userDao);
     private final VehicleService veiculos = new VehicleService(auth);
     private final SpotService vagas = new SpotService(auth);
+    private final ParkingService estacionamento = new ParkingService(auth);
 
+    public SessionManager getSessoes() {
+        return sessoes;
+    }
+
+    /**
+     * Validações globais, antes de qualquer operação:
+     * requisição vazia, JSON malformado, method ausente, data ausente/inválido e method inexistente.
+     */
     public JsonObject rotearRequisicao(String inputLine, String clientIp) {
-        JsonObject req = gson.fromJson(inputLine, JsonObject.class);
-        if (req == null) throw new JsonParseException("Requisição vazia");
+        if (inputLine == null || inputLine.trim().isEmpty()) {
+            return Resp.criar(400, "Requisição vazia", null);
+        }
+
+        JsonElement raiz;
+        try {
+            raiz = gson.fromJson(inputLine, JsonElement.class);
+        } catch (JsonParseException | IllegalStateException | ClassCastException e) {
+            return Resp.criar(400, "JSON malformado", null);
+        }
+        if (raiz == null || !raiz.isJsonObject()) {
+            return Resp.criar(400, "JSON malformado", null);
+        }
+        JsonObject req = raiz.getAsJsonObject();
 
         JsonElement m = req.get("method");
-        if (m == null || !m.isJsonPrimitive()) {
-            return Resp.criar(400, "Método não reconhecido", null);
+        if (m == null || !m.isJsonPrimitive() || !m.getAsJsonPrimitive().isString()
+                || m.getAsString().trim().isEmpty()) {
+            return Resp.criar(400, "Método não informado", null);
         }
-        String method = m.getAsString().toLowerCase();
+        String method = m.getAsString().trim().toLowerCase();
 
         JsonElement d = req.get("data");
-        JsonObject data = (d != null && d.isJsonObject()) ? d.getAsJsonObject() : new JsonObject();
+        if (d == null || !d.isJsonObject()) {
+            return Resp.criar(400, "O objeto data é obrigatório na requisição.", null);
+        }
+        JsonObject data = d.getAsJsonObject();
 
         synchronized (lock) {
             try {
@@ -72,15 +97,22 @@ public class RequestRouter {
             case "getvehicle":         return veiculos.buscar(data);
             case "updatevehicle":      return veiculos.atualizar(data);
             case "deletevehicle":      return veiculos.remover(data);
-            case "findvehicle":        return veiculos.localizar(data);
+            case "readvehicles":       return veiculos.listarTodos(data);
+
+            case "findvehicle":        return estacionamento.localizar(data);
+            case "entervehicle":       return estacionamento.entrar(data);
+            case "exitvehicle":        return estacionamento.sair(data);
+            case "getavailability":    return estacionamento.disponibilidade(data);
+
+            case "readusers":          return tratarReadUsers(data);
 
             // extras deste servidor (fora do protocolo da turma)
             case "listlogged":         return tratarListLogged(data);
             case "getuserstatus":      return tratarListaStatus(data);
 
             default:
-                ServerLog.log("[Servidor] Método não reconhecido: " + method);
-                return Resp.criar(400, "Método não reconhecido", null);
+                ServerLog.log("[Servidor] Método não encontrado: " + method);
+                return Resp.criar(404, "Método não encontrado", null);
         }
     }
 
@@ -103,19 +135,19 @@ public class RequestRouter {
 
         JsonObject dataResp = new JsonObject();
         dataResp.addProperty("token", token);
-        return Resp.criar(200, "Login realizado com sucesso", dataResp);
+        return Resp.criar(200, "Sucesso no Login", dataResp);
     }
 
     private JsonObject tratarLogout(JsonObject data, String ip) throws RespostaException {
         String token = JsonUtil.texto(data, "token");
         if (token == null || token.trim().isEmpty()) {
-            throw new RespostaException(400, Resp.MSG_TOKEN_AUSENTE);
+            throw new RespostaException(400, "Token de autenticação não fornecido."); // texto específico do logout
         }
         String username = sessoes.encerrar(token);
         if (username == null) throw new RespostaException(401, Resp.MSG_SESSAO_EXPIRADA);
 
         ServerLog.log("[Servidor] Logout de '" + username + "' (tokens ativos agora: " + sessoes.total() + ")");
-        return Resp.criar(200, "Logout realizado com sucesso", null);
+        return Resp.criar(200, "Usuário deslogado com sucesso", null);
     }
 
     // ------------------------ usuários ------------------------
@@ -260,11 +292,27 @@ public class RequestRouter {
         return Resp.criar(200, "Usuário deletado com sucesso", null);
     }
 
+    /** readusers (somente admin): name, username e role de todos os usuários (nunca a senha). */
+    private JsonObject tratarReadUsers(JsonObject data) throws RespostaException, SQLException {
+        AuthContext ctx = auth.autenticar(data);
+        auth.exigirAdmin(ctx, Resp.MSG_SO_ADMIN_READUSERS);
+
+        JsonArray lista = new JsonArray();
+        for (User u : userDao.listarTodos()) {
+            JsonObject o = new JsonObject();
+            o.addProperty("name", u.getName());
+            o.addProperty("username", u.getUsername());
+            o.addProperty("role", u.getRole());
+            lista.add(o);
+        }
+        return Resp.criar(200, "Usuários obtidos com sucesso", lista);
+    }
+
     // ------------------------ extras (fora do protocolo) ------------------------
 
     private JsonObject tratarListLogged(JsonObject data) throws RespostaException, SQLException {
         AuthContext ctx = auth.autenticar(data);
-        auth.exigirAdmin(ctx, "Operação não autorizada. Apenas administradores podem executar esta ação.");
+        auth.exigirAdmin(ctx, Resp.MSG_SO_ADMIN);
 
         JsonArray lista = new JsonArray();
         for (String u : sessoes.usuariosLogados()) lista.add(new JsonPrimitive(u));
@@ -275,7 +323,7 @@ public class RequestRouter {
 
     private JsonObject tratarListaStatus(JsonObject data) throws RespostaException, SQLException {
         AuthContext ctx = auth.autenticar(data);
-        auth.exigirAdmin(ctx, "Operação não autorizada. Apenas administradores podem executar esta ação.");
+        auth.exigirAdmin(ctx, Resp.MSG_SO_ADMIN);
 
         JsonObject d = new JsonObject();
         d.add("users", userDao.listarStatusUsuarios());

@@ -18,7 +18,7 @@ public class AuthService {
 
     /**
      * Valida o token da requisição.
-     * - sem token: 400; token inválido/encerrado: 401 "Sessão expirada ou encerrada."
+     * - sem token: 400; token inválido/encerrado: 401 "Sessão inválida ou expirada. Faça login novamente."
      * O perfil é lido do banco a cada requisição (não do cliente).
      */
     public AuthContext autenticar(JsonObject data) throws RespostaException, SQLException {
@@ -44,7 +44,7 @@ public class AuthService {
 
     public void exigirUsuarioComum(AuthContext ctx) throws RespostaException {
         if (ctx.isAdmin()) {
-            throw new RespostaException(401, "Operação não autorizada. Apenas usuários comuns podem executar esta ação.");
+            throw new RespostaException(401, Resp.MSG_SO_USUARIOS);
         }
     }
 }

@@ -8,7 +8,13 @@ import java.awt.Component;
 
 public final class ResponseHandler {
 
-    public static final String SESSAO_EXPIRADA = "Sessão expirada ou encerrada.";
+    public static final String SESSAO_EXPIRADA = "Sessão inválida ou expirada. Faça login novamente.";
+    private static final String SESSAO_EXPIRADA_ANTIGA = "Sessão expirada ou encerrada.";
+
+    /** 401 também é usado para "sem permissão": só a mensagem de sessão inválida encerra a sessão do cliente. */
+    public static boolean ehSessaoExpirada(String mensagem) {
+        return SESSAO_EXPIRADA.equals(mensagem) || SESSAO_EXPIRADA_ANTIGA.equals(mensagem);
+    }
     private static final int STATUS_INVALIDO = -1;
 
     private ResponseHandler() {}
@@ -38,7 +44,7 @@ public final class ResponseHandler {
                     ? JOptionPane.ERROR_MESSAGE
                     : JOptionPane.WARNING_MESSAGE);
             // 401 também é usado para "sem permissão": a sessão só é encerrada se estiver realmente inválida
-            if (statusCode == 401 && onUnauthorized != null && SESSAO_EXPIRADA.equals(message)) {
+            if (statusCode == 401 && onUnauthorized != null && ehSessaoExpirada(message)) {
                 onUnauthorized.run();
             }
             return false;

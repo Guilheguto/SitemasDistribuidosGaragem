@@ -4,21 +4,25 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import server.database.SpotDao;
 import server.database.SqlUtil;
-import server.database.VehicleDao;
 import server.model.ParkingSpot;
-import server.model.Vehicle;
 
 import java.sql.SQLException;
 
+/**
+ * Vagas (somente admin altera). A ocupação/liberação NÃO é feita aqui:
+ * é consequência de entervehicle / exitvehicle (ParkingService).
+ */
 public class SpotService {
 
-    private static final String MSG_VAGA_NAO_ENCONTRADA = "Vaga não encontrada.";
-    private static final String MSG_VAGA_OCUPADA = "Vaga ocupada. Libere a vaga antes desta operação.";
-    private static final String MSG_NOME_DUPLICADO = "Já existe uma vaga com este nome.";
+    private static final String MSG_VAGA_NAO_ENCONTRADA = "Vaga não encontrada. Verifique o nome informado.";
+    private static final String MSG_NOME_DUPLICADO = "Já existe uma vaga com esse nome.";
+    private static final String MSG_VAGA_OCUPADA = "A vaga está ocupada. Registre a saída do veículo antes de alterá-la.";
+    private static final String MSG_OCUPAR_MANUAL =
+            "Não é possível marcar a vaga como ocupada manualmente. A ocupação é feita pela entrada do veículo.";
+    private static final String MSG_NENHUMA_ALTERACAO = "Nenhuma alteração informada para a vaga.";
 
     private final AuthService auth;
     private final SpotDao spotDao = new SpotDao();
-    private final VehicleDao vehicleDao = new VehicleDao();
 
     public SpotService(AuthService auth) {
         this.auth = auth;
@@ -27,7 +31,7 @@ public class SpotService {
     /** createvaga (admin). O status inicial "disponivel" é atribuído pelo servidor. */
     public JsonObject criar(JsonObject data) throws RespostaException, SQLException {
         AuthContext ctx = auth.autenticar(data);
-        auth.exigirAdmin(ctx, "Operação não autorizada. Apenas administradores podem cadastrar vagas.");
+        auth.exigirAdmin(ctx, Resp.MSG_SO_ADMIN);
 
         String nome = JsonUtil.texto(data, "spotName");
         Integer andar = JsonUtil.inteiro(data, "floor");
@@ -67,27 +71,29 @@ public class SpotService {
     /** deletevaga (admin). Vaga ocupada não pode ser excluída. */
     public JsonObject remover(JsonObject data) throws RespostaException, SQLException {
         AuthContext ctx = auth.autenticar(data);
-        auth.exigirAdmin(ctx, "Operação não autorizada. Apenas administradores podem excluir vagas.");
+        auth.exigirAdmin(ctx, Resp.MSG_SO_ADMIN);
 
         String nome = JsonUtil.texto(data, "spotName");
         if (!Validator.spotName(nome)) throw Resp.camposInvalidos();
 
         ParkingSpot vaga = spotDao.buscarPorNome(nome);
         if (vaga == null) throw new RespostaException(404, MSG_VAGA_NAO_ENCONTRADA);
-        if (ParkingSpot.OCUPADA.equals(vaga.getStatus())) throw new RespostaException(409, MSG_VAGA_OCUPADA);
-
+        if (ParkingSpot.OCUPADA.equals(vaga.getStatus())) {
+            throw new RespostaException(409, "A vaga está ocupada. Registre a saída do veículo antes de excluí-la.");
+        }
         if (!spotDao.remover(vaga.getSpotName())) throw new RespostaException(404, MSG_VAGA_NAO_ENCONTRADA);
         return Resp.criar(200, "Vaga removida com sucesso", null);
     }
 
     /**
-     * updatevaga.
-     *  admin: newSpotName, floor, status (e licensePlate para registrar/limpar o veículo);
-     *  user : status e licensePlate (estacionar o próprio veículo / liberar a própria vaga).
-     * Campos omitidos preservam o valor atual; licensePlate:null desvincula e deixa a vaga "disponivel".
+     * updatevaga (somente admin): newSpotName, floor e/ou status.
+     *  - status aceito: "disponivel" ou "fora_de_servico" ("ocupada" só pela entrada de um veículo);
+     *  - vaga ocupada não pode ser alterada (registre a saída antes);
+     *  - campos omitidos preservam o valor atual.
      */
     public JsonObject atualizar(JsonObject data) throws RespostaException, SQLException {
         AuthContext ctx = auth.autenticar(data);
+        auth.exigirAdmin(ctx, Resp.MSG_SO_ADMIN);
 
         String nome = JsonUtil.texto(data, "spotName");
         if (!Validator.spotName(nome)) throw Resp.camposInvalidos();
@@ -95,94 +101,38 @@ public class SpotService {
         boolean temNovoNome = data.has("newSpotName");
         boolean temAndar = data.has("floor");
         boolean temStatus = data.has("status");
-        boolean temPlaca = data.has("licensePlate");
+        if (!temNovoNome && !temAndar && !temStatus) {
+            throw new RespostaException(400, MSG_NENHUMA_ALTERACAO);
+        }
 
         String novoNome = temNovoNome ? JsonUtil.texto(data, "newSpotName") : null;
         Integer novoAndar = temAndar ? JsonUtil.inteiro(data, "floor") : null;
         String status = temStatus ? JsonUtil.texto(data, "status") : null;
-        boolean placaNula = temPlaca && JsonUtil.ehNulo(data, "licensePlate");
-        String placa = temPlaca && !placaNula ? JsonUtil.texto(data, "licensePlate") : null;
 
         if ((temNovoNome && !Validator.spotName(novoNome))
                 || (temAndar && novoAndar == null)
-                || (temStatus && !Validator.spotStatus(status))
-                || (temPlaca && !placaNula && !Validator.plate(placa))) {
+                || (temStatus && !Validator.spotStatus(status))) {
             throw Resp.camposInvalidos();
+        }
+        if (temStatus && ParkingSpot.OCUPADA.equals(status)) {
+            throw new RespostaException(400, MSG_OCUPAR_MANUAL);
         }
 
         ParkingSpot atual = spotDao.buscarPorNome(nome);
         if (atual == null) throw new RespostaException(404, MSG_VAGA_NAO_ENCONTRADA);
+        if (ParkingSpot.OCUPADA.equals(atual.getStatus())) throw new RespostaException(409, MSG_VAGA_OCUPADA);
 
-        String nomeFinal = atual.getSpotName();
-        int andarFinal = atual.getFloor();
-        String statusFinal = atual.getStatus();
-        String placaFinal = atual.getLicensePlate();
-
-        // --- renomear / mudar de andar: só admin e só com a vaga disponível ou fora de serviço ---
-        if (temNovoNome || temAndar) {
-            auth.exigirAdmin(ctx, "Operação não autorizada. Apenas administradores podem alterar nome e andar da vaga.");
-            if (ParkingSpot.OCUPADA.equals(atual.getStatus())) throw new RespostaException(409, MSG_VAGA_OCUPADA);
-
-            if (temNovoNome && !novoNome.equalsIgnoreCase(atual.getSpotName()) && spotDao.existeNome(novoNome)) {
-                throw new RespostaException(409, MSG_NOME_DUPLICADO);
-            }
-            if (temNovoNome) nomeFinal = novoNome;
-            if (temAndar) andarFinal = novoAndar;
+        if (temNovoNome && !novoNome.equalsIgnoreCase(atual.getSpotName()) && spotDao.existeNome(novoNome)) {
+            throw new RespostaException(409, MSG_NOME_DUPLICADO);
         }
 
-        // --- status / veículo ---
-        if (temStatus || temPlaca) {
-            String destino = temStatus ? status : (placaNula ? ParkingSpot.DISPONIVEL : ParkingSpot.OCUPADA);
-            boolean ocupar = ParkingSpot.OCUPADA.equals(destino);
-
-            // coerência entre status e licensePlate
-            if (ocupar && (!temPlaca || placaNula)) throw Resp.camposInvalidos();
-            if (!ocupar && temPlaca && !placaNula) throw Resp.camposInvalidos();
-            if (placaNula && !ParkingSpot.DISPONIVEL.equals(destino)) throw Resp.camposInvalidos();
-
-            if (ParkingSpot.DISPONIVEL.equals(destino)) {
-                if (ParkingSpot.OCUPADA.equals(atual.getStatus())) {
-                    // só quem estacionou (dono do veículo) ou um admin libera
-                    if (!ctx.isAdmin()) {
-                        Vehicle v = atual.getLicensePlate() == null ? null : vehicleDao.buscarPorPlaca(atual.getLicensePlate());
-                        if (v == null || !ctx.getUsername().equals(v.getOwnerUsername())) {
-                            throw new RespostaException(401,
-                                    "Operação não autorizada. Somente quem estacionou o veículo ou um administrador pode liberar a vaga.");
-                        }
-                    }
-                } else if (ParkingSpot.FORA_DE_SERVICO.equals(atual.getStatus())) {
-                    auth.exigirAdmin(ctx, "Operação não autorizada. Apenas administradores podem reativar vagas fora de serviço.");
-                }
-                statusFinal = ParkingSpot.DISPONIVEL;
-                placaFinal = null;
-
-            } else if (ocupar) {
-                if (!ParkingSpot.DISPONIVEL.equals(atual.getStatus())) {
-                    throw new RespostaException(409, "Vaga indisponível. Somente vagas disponíveis podem ser ocupadas.");
-                }
-                Vehicle v = vehicleDao.buscarPorPlaca(placa);
-                if (v == null || (!ctx.isAdmin() && !ctx.getUsername().equals(v.getOwnerUsername()))) {
-                    throw new RespostaException(404, "Veículo não encontrado.");
-                }
-                if (!v.getType().equals(atual.getType())) {
-                    throw new RespostaException(409, "Tipo do veículo incompatível com o tipo da vaga.");
-                }
-                if (spotDao.buscarPorPlaca(v.getLicensePlate()) != null) {
-                    throw new RespostaException(409, "Veículo já está estacionado em uma vaga.");
-                }
-                statusFinal = ParkingSpot.OCUPADA;
-                placaFinal = v.getLicensePlate();
-
-            } else { // fora_de_servico
-                auth.exigirAdmin(ctx, "Operação não autorizada. Apenas administradores podem colocar vagas fora de serviço.");
-                if (ParkingSpot.OCUPADA.equals(atual.getStatus())) throw new RespostaException(409, MSG_VAGA_OCUPADA);
-                statusFinal = ParkingSpot.FORA_DE_SERVICO;
-                placaFinal = null;
-            }
-        }
+        String nomeFinal = temNovoNome ? novoNome : atual.getSpotName();
+        int andarFinal = temAndar ? novoAndar : atual.getFloor();
+        String statusFinal = temStatus ? status : atual.getStatus();
 
         try {
-            if (!spotDao.atualizar(atual.getSpotName(), nomeFinal, andarFinal, statusFinal, placaFinal)) {
+            // vaga não ocupada => não há placa vinculada
+            if (!spotDao.atualizar(atual.getSpotName(), nomeFinal, andarFinal, statusFinal, null)) {
                 throw new RespostaException(404, MSG_VAGA_NAO_ENCONTRADA);
             }
         } catch (SQLException e) {
